@@ -185,3 +185,10 @@ code{font-family:var(--mono);font-size:.78rem;background:var(--bg);padding:1px 4
 .catbar select{max-width:100%}
 .settings .subcat{padding-left:18px}
 .settings .subcat span:first-child::before{content:"↳ ";color:var(--muted)}
+/* Color-coded category pill beside a gift's name (overrides the earlier plain tag) */
+.cat{display:inline-block;margin-left:6px;padding:0 8px;border-radius:9px;font-size:.7rem;font-weight:700;line-height:18px;vertical-align:1px;white-space:nowrap;
+  background:color-mix(in srgb,var(--cc,var(--pine)) 16%,var(--surface));color:color-mix(in srgb,var(--cc,var(--pine)) 70%,var(--ink));
+  border:1px solid color-mix(in srgb,var(--cc,var(--pine)) 35%,transparent)}
+/* Sort menu at the top of each card */
+.cardsort{display:flex;justify-content:flex-end;align-items:center;gap:6px;font-size:.75rem;color:var(--muted);margin:0 0 2px}
+.cardsort select{font-size:.75rem;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}

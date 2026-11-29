@@ -158,6 +158,41 @@ const CAT_RULES = [
   ["tech", /\b(headphones?|speakers?|tablets?|cameras?|headlamps?|chargers?)\b/],
   ["tools", /\b(ratchet|rachet|tools?|drill|wrench|screwdriver)\b/],
 ];
+// Each main category has a color; categories under it share it. Ones you add get the next color in line.
+const CAT_COLORS = { toys: "#e08a2c", books: "#3b7dd8", games: "#8a5cc7", sports: "#3f9a63", experiences: "#d0559a", clothing: "#2a9d9a", home: "#c9a227", food: "#d64545", tech: "#5b5fc7", care: "#9a6b3f", tools: "#8a8f98" };
+const EXTRA_COLORS = ["#2a9d9a", "#d0559a", "#3b7dd8", "#e08a2c", "#3f9a63", "#8a5cc7", "#c9a227", "#d64545"];
+function catColor(id) {
+  const c = catOf(id);
+  if (!c) return "";
+  const top = (c.parent && catOf(c.parent)) || c;
+  if (CAT_COLORS[top.id]) return CAT_COLORS[top.id];
+  const tops = categories().filter((x) => !x.parent && !CAT_COLORS[x.id]);
+  return EXTRA_COLORS[Math.max(0, tops.indexOf(top)) % EXTRA_COLORS.length];
+}
+const catTag = (id) => (catOf(id) ? `<span class="cat" style="--cc:${catColor(id)}">${esc(catOf(id).label)}</span>` : "");
+
+// ---------- sorting a card ----------
+// Saved per person (and per age list), so it's the same on every device. "My order" is the drag-and-drop order.
+const SORTS = [["rank", "My order"], ["cat", "Category"], ["todo", "Not bought first"], ["bought", "Bought first"], ["price", "Price, high to low"], ["name", "A to Z"]];
+const catIndex = (id) => {
+  const flat = categories().filter((c) => !c.parent).flatMap((t) => [t, ...categories().filter((c) => c.parent === t.id)]);
+  const n = flat.findIndex((c) => c.id === id);
+  return n < 0 ? Infinity : n;
+};
+function sortItems(items, how, pid) {
+  const list = pid ? rankedFor(items, pid) : ranked(items);
+  const price = (i) => (i.price == null || i.price === "" ? -Infinity : Number(i.price));
+  const cmp = {
+    cat: (a, b) => catIndex(a.cat) - catIndex(b.cat),
+    todo: (a, b) => (a.status !== "idea") - (b.status !== "idea"),
+    bought: (a, b) => (b.status !== "idea") - (a.status !== "idea"),
+    price: (a, b) => price(b) - price(a),
+    name: (a, b) => String(a.what).localeCompare(String(b.what)),
+  }[how];
+  return cmp ? list.sort(cmp) : list;
+}
+const sortMenu = (attr, id, how, who) => `<label class="cardsort">Sort <select ${attr}="${esc(id)}" aria-label="Sort ${esc(who)}">${SORTS.map(([v, l]) => `<option value="${v}"${v === (how || "rank") ? " selected" : ""}>${l}</option>`).join("")}</select></label>`;
+
 const guessCat = (text) => CAT_RULES.find(([id, re]) => catOf(id) && re.test(String(text).toLowerCase()))?.[0] || null;
 
 // ---------- GitHub ----------
@@ -376,7 +411,6 @@ function itemRow(i, showWho, sortable, cardFor) {
     if (others.length) bits.push(`<span class="tag">with ${esc(namesOf(others))}</span>`);
   }
   if (i.link?.state === "ok" && i.link.url) bits.push(`<a href="${esc(i.link.url)}" target="_blank" rel="noopener">${esc(host(i.link.url))} ↗</a>`);
-  if (catOf(i.cat)) bits.push(`<span class="cat">${esc(catOf(i.cat).label)}</span>`);
   if (i.status === "wrapped") bits.push("<span class='tag'>wrapped</span>");
   if (i.note) bits.push(esc(i.note));
   if (isFiling(i)) bits.push(`<span class="filing"><span class="spinner sm"></span>Filling in details…</span>`);
@@ -389,7 +423,7 @@ function itemRow(i, showWho, sortable, cardFor) {
   const grip = sortable ? gripBtn(i) : "";
   return `<li class="item${sortable ? " sortable" : ""}${done && !age ? " done" : ""}" data-id="${i.id}">
     ${grip}${check}
-    <div class="what"><button class="name" data-edit="${i.id}" title="Edit">${esc(i.what)}</button>${i.santa ? `<span class="santa" role="img" aria-label="From Santa" title="From Santa">🎅</span>` : ""}${i.stocking ? `<span class="santa" role="img" aria-label="Stocking stuffer" title="Stocking stuffer">${STOCKING}</span>` : ""}${bits.length ? `<small>${bits.join(" · ")}</small>` : ""}</div>
+    <div class="what"><button class="name" data-edit="${i.id}" title="Edit">${esc(i.what)}</button>${i.santa ? `<span class="santa" role="img" aria-label="From Santa" title="From Santa">🎅</span>` : ""}${i.stocking ? `<span class="santa" role="img" aria-label="Stocking stuffer" title="Stocking stuffer">${STOCKING}</span>` : ""}${catTag(i.cat)}${bits.length ? `<small>${bits.join(" · ")}</small>` : ""}</div>
     <span class="price num">${i.price != null && i.price !== "" ? money(i.price) : ""}</span>
     <div class="acts">${age ? `<button class="chip give" data-give="${i.id}" title="Add to someone's list">Give</button>` : ""}<button class="xbtn" data-edit="${i.id}" aria-label="Edit ${esc(i.what)}" title="Edit, add a link, or delete">${PENCIL}</button></div>
     ${age && giveOpen === i.id ? giveBox(i) : ""}${linkBox(i)}${receiptBox(i)}</li>`;
@@ -459,7 +493,8 @@ function draw() {
       const grip = movable ? `<button class="grip pgrip" data-pgrip="${p.id}" aria-label="Move ${esc(p.name)}'s card. Drag, or use the arrow keys." title="Drag to move this card"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>` : "";
       return `<article class="panel person" data-id="${p.id}" style="--c:${colorOf(p)}"><div class="phead">${grip}<h3>${esc(p.name)}</h3><span class="budget num">${summary}</span>
         <button class="xbtn" data-editperson="${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit name, group and notes">${PENCIL}</button></div>
-        <ul class="items" data-person="${p.id}">${rankedFor(its, p.id).map((i) => itemRow(i, false, its.length > 1 && !filtering(), p.id)).join("") || "<li class='empty'>No ideas yet</li>"}</ul>
+        ${its.length > 1 ? sortMenu("data-sortfor", p.id, p.sort, p.name + "'s gifts") : ""}
+        <ul class="items" data-person="${p.id}">${sortItems(its, p.sort, p.id).map((i) => itemRow(i, false, its.length > 1 && !filtering() && !p.sort, p.id)).join("") || "<li class='empty'>No ideas yet</li>"}</ul>
         <button class="btn ghost addidea" data-addfor="${p.id}">+ Add idea</button></article>`;
     };
     // One section per group, then anyone without a group
@@ -485,7 +520,8 @@ function draw() {
     const cards = ages().map((a) => {
       const its = data.items.filter((i) => i.age === a.id && inCat(i));
       return `<article class="panel"><div class="phead"><h3>${esc(a.label)}</h3><span class="budget num">${its.length} idea${its.length === 1 ? "" : "s"}</span></div>
-        <ul class="items">${ranked(its).map((i) => itemRow(i, false, its.length > 1 && !filtering())).join("") || `<li class='empty'>${filtering() ? "None in this category" : "No go-to gifts yet"}</li>`}</ul>
+        ${its.length > 1 ? sortMenu("data-agesort", a.id, a.sort, a.label + " ideas") : ""}
+        <ul class="items">${sortItems(its, a.sort).map((i) => itemRow(i, false, its.length > 1 && !filtering() && !a.sort)).join("") || `<li class='empty'>${filtering() ? "None in this category" : "No go-to gifts yet"}</li>`}</ul>
         <form class="row addAgeIdea" data-age="${esc(a.id)}" style="margin-top:8px"><input id="ageadd-${esc(a.id)}" placeholder="Add a gift" aria-label="Add a gift for ${esc(a.label)}"><button class="btn ghost">Add</button></form></article>`;
     }).join("");
     const add = `<form class="panel" id="addAge"><h3>Add an age</h3><div class="row" style="margin-top:8px"><input id="newAge" placeholder="7, or a label like Teen" aria-label="Age"><button class="btn">Add</button></div></form>`;
@@ -563,7 +599,7 @@ function draw() {
         <p>Set a gift's category in its panel. New ideas get a first guess from their name.</p>
         ${categories().filter((c) => !c.parent).map((t) => [t, ...categories().filter((c) => c.parent === t.id)]).flat().map((c) => {
           const n = data.items.filter((i) => i.cat === c.id).length;
-          return `<div class="row${c.parent ? " subcat" : ""}"><span style="flex:1">${esc(c.label)}</span><span class="meta">${n || ""}</span><button class="btn danger" data-uncat="${esc(c.id)}">Remove</button></div>`;
+          return `<div class="row${c.parent ? " subcat" : ""}"><span style="flex:1">${c.parent ? "" : `<span class="dot" style="--c:${catColor(c.id)}"></span>`}${esc(c.label)}</span><span class="meta">${n || ""}</span><button class="btn danger" data-uncat="${esc(c.id)}">Remove</button></div>`;
         }).join("")}
         <form class="row" id="addCat"><input id="newCat" placeholder="New category, like Board games" aria-label="New category"><select id="newCatParent" aria-label="Where it goes"><option value="">On its own</option>${categories().filter((c) => !c.parent).map((t) => `<option value="${esc(t.id)}">Under ${esc(t.label)}</option>`).join("")}</select><button class="btn">Add</button></form>
       </div>
@@ -1149,6 +1185,16 @@ document.addEventListener("change", async (e) => {
     } catch {
       toast("That file isn't a Gift List copy");
     }
+    return;
+  }
+  const sortFor = e.target.dataset?.sortfor, ageSort = e.target.dataset?.agesort;
+  if (sortFor || ageSort) {
+    const how = e.target.value === "rank" ? undefined : e.target.value;
+    commit("Sort a card", (x) => {
+      if (ageSort) x.ages ||= structuredClone(DEFAULT_AGES);
+      const target = sortFor ? x.people.find((p) => p.id === sortFor) : x.ages.find((a) => a.id === ageSort);
+      if (target) { if (how) target.sort = how; else delete target.sort; }
+    });
     return;
   }
   if (e.target.id === "catFilter") {
