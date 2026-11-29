@@ -95,6 +95,71 @@ function assignTo(it, value) {
 }
 const forValue = (it) => (isAgeIdea(it) ? "a:" + it.age : it.person && personName(it.person) ? "p:" + it.person : "");
 
+// ---------- categories ----------
+// Two levels: a category can sit under another (Lego & building under Toys). Gifts store one id in `cat`.
+const DEFAULT_CATS = [
+  { id: "toys", label: "Toys" },
+  { id: "lego", label: "Lego & building", parent: "toys" },
+  { id: "pretend", label: "Pretend play", parent: "toys" },
+  { id: "plush", label: "Plush & dolls", parent: "toys" },
+  { id: "vehicles", label: "Vehicles & RC", parent: "toys" },
+  { id: "crafts", label: "Arts & crafts", parent: "toys" },
+  { id: "puzzles", label: "Puzzles", parent: "toys" },
+  { id: "sensory", label: "Fidget & sensory", parent: "toys" },
+  { id: "figures", label: "Figures & collectibles", parent: "toys" },
+  { id: "outdoortoys", label: "Outdoor toys", parent: "toys" },
+  { id: "books", label: "Books & audio" },
+  { id: "games", label: "Games" },
+  { id: "sports", label: "Sports equipment" },
+  { id: "experiences", label: "Experiences & tickets" },
+  { id: "clothing", label: "Clothing & accessories" },
+  { id: "home", label: "Home & kitchen" },
+  { id: "food", label: "Food & treats" },
+  { id: "tech", label: "Tech & gadgets" },
+  { id: "care", label: "Beauty & self-care" },
+  { id: "tools", label: "Tools & outdoors" },
+];
+const categories = () => data.categories || DEFAULT_CATS;
+const catOf = (id) => categories().find((c) => c.id === id);
+let catFilter = saved.get("gl_cat") || "";
+// A gift matches the filter if it's in that category or in one under it
+const inCat = (i) => !catFilter || !catOf(catFilter) || i.cat === catFilter || catOf(i.cat)?.parent === catFilter;
+const filtering = () => Boolean(catFilter && catOf(catFilter));
+// Category picker. For the filter a parent reads "All toys"; in the gift panel it reads "Toys, other".
+function catOptions(sel, blank, forFilter) {
+  const cats = categories();
+  const opt = (c, label) => `<option value="${esc(c.id)}"${c.id === sel ? " selected" : ""}>${esc(label || c.label)}</option>`;
+  return `<option value="">${esc(blank)}</option>` + cats.filter((c) => !c.parent).map((t) => {
+    const subs = cats.filter((c) => c.parent === t.id);
+    if (!subs.length) return opt(t);
+    return `<optgroup label="${esc(t.label)}">${opt(t, forFilter ? `All ${t.label.toLowerCase()}` : `${t.label}, other`)}${subs.map((s) => opt(s)).join("")}</optgroup>`;
+  }).join("");
+}
+const catBar = () => `<div class="row catbar"><select id="catFilter" aria-label="Show a category">${catOptions(filtering() ? catFilter : "", "All categories", true)}</select>${filtering() ? `<button class="linkbtn" data-catclear="1">Show all</button>` : ""}</div>`;
+// A quick first guess from the gift's name, made on this device as soon as it's added. Easy to change in the gift's panel.
+const CAT_RULES = [
+  ["lego", /\b(legos?|duplo|magna-?tiles?|building blocks?|k'?nex)\b/],
+  ["experiences", /\b(tickets?|legoland|disneyland|zoo|museum|membership|classes|lessons?|concert|trip)\b/],
+  ["books", /\b(books?|novels?|yoto|audiobooks?|comics?)\b/],
+  ["puzzles", /\bpuzzles?\b/],
+  ["games", /\b(board games?|card games?|games?|pong|uno|dominoes|chess)\b/],
+  ["pretend", /\b(costumes?|dress[- ]up|pretend|play kitchen|cash register|lightsabers?|wands?)\b/],
+  ["plush", /\b(plush|stuffed|stuffies|dolls?|squishmallows?|teddy)\b/],
+  ["crafts", /\b(crafts?|diy|paints?|crayons?|markers|stickers|slime|squish(y|ies))\b/],
+  ["sensory", /\b(fidgets?|sensory|glow)\b/],
+  ["figures", /\b(figures?|figurines?|collectibles?|blind box)\b/],
+  ["vehicles", /\b(remote control|rc|vehicles?|trucks?|cars?|bus|trains?)\b/],
+  ["outdoortoys", /\b(stomp rockets?|toobz|bubbles|sandbox|kites?|scooters?)\b/],
+  ["sports", /\b(balls?|bats?|jerseys?|soccer|baseballs?|basketball|football|frisbee|punching bag|rackets?|paddles?|ollyball|flyball|helmet|skates?)\b/],
+  ["clothing", /\b(shirts?|t-shirts?|leggings|shoes|socks|hats?|bags?|backpacks?|necklaces?|lockets?|jewelry|hoodies?|pajamas|fanny pack|sweaters?|jackets?)\b/],
+  ["food", /\b(food|chocolates?|candy|turr[oó]n|snacks?|tea|conservas|fishwife|cookies?|wine)\b/],
+  ["care", /\b(soap|lotions?|hair|skincare|perfume|nail polish|makeup|bath)\b/],
+  ["home", /\b(mugs?|spoons?|kitchen|grill|pans?|knives|towels?|candles?|lamps?|blankets?)\b/],
+  ["tech", /\b(headphones?|speakers?|tablets?|cameras?|headlamps?|chargers?)\b/],
+  ["tools", /\b(ratchet|rachet|tools?|drill|wrench|screwdriver)\b/],
+];
+const guessCat = (text) => CAT_RULES.find(([id, re]) => catOf(id) && re.test(String(text).toLowerCase()))?.[0] || null;
+
 // ---------- GitHub ----------
 const gh = (path, opts) => api(`/repos/${cfg.owner}/${cfg.repo}${path}`, opts);
 async function api(path, opts = {}) {
@@ -136,7 +201,7 @@ const setDirty = (on) => saved.set("gl_dirty", on ? "1" : "0");
 // Folds this device's copy into GitHub's: anything only here is added, and this device's version
 // wins for anything in both. Safe to run twice.
 function mergeInto(x, local) {
-  const defaults = { people: [], items: [], groups: DEFAULT_GROUPS, ages: DEFAULT_AGES, wish: [] };
+  const defaults = { people: [], items: [], groups: DEFAULT_GROUPS, ages: DEFAULT_AGES, wish: [], categories: DEFAULT_CATS };
   if (local.wishShare && !x.wishShare) x.wishShare = structuredClone(local.wishShare);
   for (const key of Object.keys(defaults)) {
     if (!local[key]) continue;
@@ -241,7 +306,7 @@ function runAction(id, mode, saving) {
 function addIdea(text, { person = null, age = null, source = "typed", url = null, title = null, smart = false } = {}) {
   const id = newId();
   const item = {
-    id, person, age, what: (title || text).replace(/\s+/g, " ").slice(0, 100), note: "", status: "idea", price: null,
+    id, person, age, what: (title || text).replace(/\s+/g, " ").slice(0, 100), note: "", status: "idea", price: null, cat: guessCat(title || text),
     source, raw: text, created: new Date().toISOString(), filing: smart && Boolean(cfg.token),
     link: url ? { state: "ok", url, store: host(url), hits: [], i: 0, rejected: [] } : noLink(),
   };
@@ -311,6 +376,7 @@ function itemRow(i, showWho, sortable, cardFor) {
     if (others.length) bits.push(`<span class="tag">with ${esc(namesOf(others))}</span>`);
   }
   if (i.link?.state === "ok" && i.link.url) bits.push(`<a href="${esc(i.link.url)}" target="_blank" rel="noopener">${esc(host(i.link.url))} ↗</a>`);
+  if (catOf(i.cat)) bits.push(`<span class="cat">${esc(catOf(i.cat).label)}</span>`);
   if (i.status === "wrapped") bits.push("<span class='tag'>wrapped</span>");
   if (i.note) bits.push(esc(i.note));
   if (isFiling(i)) bits.push(`<span class="filing"><span class="spinner sm"></span>Filling in details…</span>`);
@@ -386,24 +452,25 @@ function draw() {
 
   if (view === "people") {
     const card = (p, movable) => {
-      const its = data.items.filter((i) => forPeople(i).includes(p.id));
+      const its = data.items.filter((i) => forPeople(i).includes(p.id) && inCat(i));
       const bought = its.filter((i) => i.status !== "idea");
       const spent = bought.reduce((a, i) => a + (Number(i.price) || 0), 0);
       const summary = !its.length ? "" : `${bought.length} of ${its.length} bought${spent ? " · " + money(spent) : ""}`;
       const grip = movable ? `<button class="grip pgrip" data-pgrip="${p.id}" aria-label="Move ${esc(p.name)}'s card. Drag, or use the arrow keys." title="Drag to move this card"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>` : "";
       return `<article class="panel person" data-id="${p.id}" style="--c:${colorOf(p)}"><div class="phead">${grip}<h3>${esc(p.name)}</h3><span class="budget num">${summary}</span>
         <button class="xbtn" data-editperson="${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit name, group and notes">${PENCIL}</button></div>
-        <ul class="items" data-person="${p.id}">${rankedFor(its, p.id).map((i) => itemRow(i, false, its.length > 1, p.id)).join("") || "<li class='empty'>No ideas yet</li>"}</ul>
+        <ul class="items" data-person="${p.id}">${rankedFor(its, p.id).map((i) => itemRow(i, false, its.length > 1 && !filtering(), p.id)).join("") || "<li class='empty'>No ideas yet</li>"}</ul>
         <button class="btn ghost addidea" data-addfor="${p.id}">+ Add idea</button></article>`;
     };
     // One section per group, then anyone without a group
     const sections = [...groups(), { id: "", label: "No group", color: "" }]
       .filter((g) => !groupFilter || g.id === groupFilter)
       .map((g) => {
-        const ps = data.people.filter((p) => (groupOf(p)?.id || "") === g.id);
+        // While a category is picked, only people with a gift in it show up (and cards can't be moved)
+        const ps = data.people.filter((p) => (groupOf(p)?.id || "") === g.id && (!filtering() || data.items.some((i) => inCat(i) && forPeople(i).includes(p.id))));
         if (!ps.length) return "";
         return `<section class="group"><h2 class="ghead"><span class="dot" style="--c:${COLORS[g.color] || "var(--muted)"}"></span>${esc(g.label)} <span class="meta">${ps.length}</span></h2>
-          <div class="grid" data-cards="1">${ps.map((p) => card(p, ps.length > 1)).join("")}</div></section>`;
+          <div class="grid" data-cards="1">${ps.map((p) => card(p, ps.length > 1 && !filtering())).join("")}</div></section>`;
       }).join("");
     const filters = data.people.length
       ? `<div class="filters">${[{ id: "", label: "Everyone" }, ...groups()].map((g) => `<button class="filter" data-group="${esc(g.id)}" aria-pressed="${g.id === groupFilter}">${g.color ? `<span class="dot" style="--c:${COLORS[g.color]}"></span>` : ""}${esc(g.label)}</button>`).join("")}</div>`
@@ -412,17 +479,18 @@ function draw() {
     const intro = !data.people.length && !data.items.length
       ? `<div class="panel"><h2>Start your list</h2><p>Add someone above, then tap <b>+ Add idea</b> on their card.</p></div>`
       : "";
-    v.innerHTML = intro + add + filters + (sections || (groupFilter ? `<p class="empty">No one in this group yet.</p>` : ""));
+    const none = filtering() ? `<p class="empty">No gifts in ${esc(catOf(catFilter).label)} yet.</p>` : groupFilter ? `<p class="empty">No one in this group yet.</p>` : "";
+    v.innerHTML = intro + add + filters + (data.items.length ? catBar() : "") + (sections || none);
   } else if (view === "ages") {
     const cards = ages().map((a) => {
-      const its = data.items.filter((i) => i.age === a.id);
+      const its = data.items.filter((i) => i.age === a.id && inCat(i));
       return `<article class="panel"><div class="phead"><h3>${esc(a.label)}</h3><span class="budget num">${its.length} idea${its.length === 1 ? "" : "s"}</span></div>
-        <ul class="items">${ranked(its).map((i) => itemRow(i, false, its.length > 1)).join("") || "<li class='empty'>No go-to gifts yet</li>"}</ul>
+        <ul class="items">${ranked(its).map((i) => itemRow(i, false, its.length > 1 && !filtering())).join("") || `<li class='empty'>${filtering() ? "None in this category" : "No go-to gifts yet"}</li>`}</ul>
         <form class="row addAgeIdea" data-age="${esc(a.id)}" style="margin-top:8px"><input id="ageadd-${esc(a.id)}" placeholder="Add a gift" aria-label="Add a gift for ${esc(a.label)}"><button class="btn ghost">Add</button></form></article>`;
     }).join("");
     const add = `<form class="panel" id="addAge"><h3>Add an age</h3><div class="row" style="margin-top:8px"><input id="newAge" placeholder="7, or a label like Teen" aria-label="Age"><button class="btn">Add</button></div></form>`;
     const intro = `<p class="meta" style="margin:0 0 12px">Your go-to gifts for each age, kept year to year. Tap <b>Give</b> to add one to someone's list.</p>`;
-    v.innerHTML = intro + `<div class="grid">${cards}${add}</div>`;
+    v.innerHTML = intro + catBar() + `<div class="grid">${cards}${add}</div>`;
   } else if (view === "inbox") {
     const opts = forOptions(false);
     const items = data.items.filter(isInbox).map((i) => `<div class="panel">
@@ -432,7 +500,7 @@ function draw() {
       <button class="btn danger" data-drop="${i.id}">Delete</button></div></div>`).join("");
     v.innerHTML = items || `<p class="empty">Inbox is clear. Ideas that don't name anyone and pages you share land here.</p>`;
   } else if (view === "shop") {
-    const gifts = data.items.filter((i) => !isAgeIdea(i) && !isInbox(i));
+    const gifts = data.items.filter((i) => !isAgeIdea(i) && !isInbox(i) && inCat(i));
     const todo = gifts.filter((i) => i.status === "idea");
     // Bought gifts listed under each person, so it's clear who already has something
     // Joint gifts get their own heading (like "Kimi + Enzo") so each is listed once
@@ -446,7 +514,7 @@ function draw() {
     const first = (ids) => Math.min(...ids.map((id) => data.people.findIndex((p) => p.id === id)));
     const boughtBy = [...byWho.values()].sort((a, b) => first(a.ids) - first(b.ids) || a.ids.length - b.ids.length);
     const total = boughtBy.reduce((a, g) => a + g.its.length, 0);
-    v.innerHTML = `<div class="panel"><div class="phead"><h3>Still to buy</h3><span class="budget num">${todo.length} idea${todo.length === 1 ? "" : "s"}</span></div>
+    v.innerHTML = catBar() + `<div class="panel"><div class="phead"><h3>Still to buy</h3><span class="budget num">${todo.length} idea${todo.length === 1 ? "" : "s"}</span></div>
       <ul class="items">${todo.map((i) => itemRow(i, true)).join("") || "<li class='empty'>Everything is bought.</li>"}</ul></div>
       <div class="panel"><div class="phead"><h3>Already bought</h3><span class="budget num">${total} gift${total === 1 ? "" : "s"}</span><button class="btn ghost rcbtn" data-rccheck="1" title="Look in Gmail for what you paid for gifts without a price">Check receipts</button></div>
       ${boughtBy.map(({ ids, its }) => `<h4 class="who">${dotsOf(ids)}${esc(namesOf(ids))}</h4><ul class="items">${its.map((i) => itemRow(i)).join("")}</ul>`).join("") || "<p class='empty'>Nothing bought yet. Tap the circle next to a gift to mark it bought.</p>"}</div>`;
@@ -491,6 +559,15 @@ function draw() {
         <form class="row" id="addGroup"><input id="newGroup" placeholder="New group, like Neighbors" aria-label="New group"><button class="btn">Add</button></form>
       </div>
       <div class="panel settings">
+        <h2>Categories</h2>
+        <p>Set a gift's category in its panel. New ideas get a first guess from their name.</p>
+        ${categories().filter((c) => !c.parent).map((t) => [t, ...categories().filter((c) => c.parent === t.id)]).flat().map((c) => {
+          const n = data.items.filter((i) => i.cat === c.id).length;
+          return `<div class="row${c.parent ? " subcat" : ""}"><span style="flex:1">${esc(c.label)}</span><span class="meta">${n || ""}</span><button class="btn danger" data-uncat="${esc(c.id)}">Remove</button></div>`;
+        }).join("")}
+        <form class="row" id="addCat"><input id="newCat" placeholder="New category, like Board games" aria-label="New category"><select id="newCatParent" aria-label="Where it goes"><option value="">On its own</option>${categories().filter((c) => !c.parent).map((t) => `<option value="${esc(t.id)}">Under ${esc(t.label)}</option>`).join("")}</select><button class="btn">Add</button></form>
+      </div>
+      <div class="panel settings">
         <h2>Age lists</h2>
         ${ages().map((a) => `<div class="row"><span style="flex:1">${esc(a.label)}</span><button class="btn danger" data-unage="${esc(a.id)}">Remove</button></div>`).join("")}
       </div>
@@ -524,7 +601,7 @@ function draw() {
 
 // ---------- events ----------
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-view],[data-buy],[data-find],[data-file],[data-drop],[data-use],[data-more],[data-paste],[data-pastesave],[data-edit],[data-unperson],[data-give],[data-givesave],[data-unage],[data-group],[data-gcolor],[data-ungroup],[data-addfor],[data-export],[data-editperson],[data-wishedit],[data-wishmake],[data-wishcopy],[data-wishshare],[data-wishstop],[data-nolink],[data-rccheck],[data-rcuse],[data-rcnext],[data-rcclose],[data-rcforget]");
+  const t = e.target.closest("[data-view],[data-buy],[data-find],[data-file],[data-drop],[data-use],[data-more],[data-paste],[data-pastesave],[data-edit],[data-unperson],[data-give],[data-givesave],[data-unage],[data-group],[data-gcolor],[data-ungroup],[data-addfor],[data-export],[data-editperson],[data-wishedit],[data-wishmake],[data-wishcopy],[data-wishshare],[data-wishstop],[data-nolink],[data-rccheck],[data-rcuse],[data-rcnext],[data-rcclose],[data-rcforget],[data-uncat],[data-catclear]");
   if (!t) return;
   const d = t.dataset;
   if (d.view) { view = d.view; render(); }
@@ -618,6 +695,16 @@ document.addEventListener("click", (e) => {
   else if (d.addfor) openCapture(false, d.addfor);
   else if (d.wishedit) openWish(d.wishedit);
   else if (d.rccheck) checkReceipts();
+  else if (d.catclear) { catFilter = ""; saved.set("gl_cat", ""); render(); }
+  else if (d.uncat) {
+    const gone = [d.uncat, ...categories().filter((c) => c.parent === d.uncat).map((c) => c.id)];
+    const n = data.items.filter((i) => gone.includes(i.cat)).length;
+    if (!confirm(`Remove ${catOf(d.uncat)?.label}${gone.length > 1 ? " and the categories under it" : ""}?${n ? ` ${n} gift${n > 1 ? "s" : ""} will have no category.` : ""}`)) return;
+    commit("Remove category", (x) => {
+      x.categories = (x.categories || structuredClone(DEFAULT_CATS)).filter((c) => !gone.includes(c.id));
+      x.items.forEach((i) => { if (gone.includes(i.cat)) i.cat = null; });
+    });
+  }
   else if (d.rcforget) { forgetGmail(); render(); toast("You'll pick an account next time you check receipts"); }
   else if (d.rcclose) { delete receipts[d.rcclose]; render(); }
   else if (d.rcnext) { const r = receipts[d.rcnext]; r.i = (r.i + 1) % r.hits.length; render(); }
@@ -698,6 +785,18 @@ document.addEventListener("submit", async (e) => {
     $("newPerson").value = "";
     commit(`Add ${name}`, (x) => {
       if (!x.people.some((p) => p.name.toLowerCase() === name.toLowerCase())) x.people.push({ id: slug(name), name, group });
+    });
+  } else if (e.target.id === "addCat") {
+    e.preventDefault();
+    const label = $("newCat").value.trim();
+    if (!label) return;
+    const parent = $("newCatParent").value || undefined;
+    const id = slug(label);
+    if (catOf(id)) { toast(`${label} is already a category`); return; }
+    $("newCat").value = "";
+    commit(`Add category ${label}`, (x) => {
+      x.categories ||= structuredClone(DEFAULT_CATS);
+      if (!x.categories.some((c) => c.id === id)) x.categories.push(parent ? { id, label, parent } : { id, label });
     });
   } else if (e.target.id === "addGroup") {
     e.preventDefault();
@@ -831,6 +930,7 @@ function openEdit(id) {
   $("editLink").value = it.link?.state === "ok" ? it.link.url || "" : "";
   $("editStore").value = it.link?.store && it.link.state !== "ok" ? it.link.store : "";
   $("editNote").value = it.note || "";
+  $("editCat").innerHTML = catOptions(it.cat, "No category");
   $("editSanta").checked = Boolean(it.santa);
   $("editStocking").checked = Boolean(it.stocking);
   $("editCopyTo").innerHTML = forOptions(false);
@@ -905,6 +1005,7 @@ $("editForm").addEventListener("submit", (e) => {
     price: priceText === "" || isNaN(+priceText) ? null : +priceText,
     status: $("editStatus").value,
     note: $("editNote").value.trim(),
+    cat: $("editCat").value || null,
     santa: $("editSanta").checked,
     stocking: $("editStocking").checked,
   };
@@ -1048,6 +1149,12 @@ document.addEventListener("change", async (e) => {
     } catch {
       toast("That file isn't a Gift List copy");
     }
+    return;
+  }
+  if (e.target.id === "catFilter") {
+    catFilter = e.target.value;
+    saved.set("gl_cat", catFilter);
+    render();
     return;
   }
   if (e.target.id === "wishTitle") {

@@ -179,3 +179,9 @@ code{font-family:var(--mono);font-size:.78rem;background:var(--bg);padding:1px 4
 /* Receipt suggestions */
 .amtlbl{margin-left:6px;font-weight:500;opacity:.75;font-size:.75rem}
 .phead .rcbtn{margin-left:auto;align-self:center}
+/* Categories: tag on each gift, filter bar, and sub-categories indented in Settings */
+.cat{display:inline-block;padding:0 7px;border-radius:9px;background:var(--mint-soft);color:var(--pine);font-size:.7rem;font-weight:600;line-height:17px}
+.catbar{margin:0 0 12px}
+.catbar select{max-width:100%}
+.settings .subcat{padding-left:18px}
+.settings .subcat span:first-child::before{content:"↳ ";color:var(--muted)}
