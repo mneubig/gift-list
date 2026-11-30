@@ -270,7 +270,8 @@ async function load() {
   }
   renderSoon();
   // Keep checking while ideas are being filed or links are being searched
-  if (data.items.some((i) => isFiling(i) || isSearching(i))) pollTimer = setTimeout(load, 6000);
+  for (const id of categorizing.keys()) if (!byId(data, id) || !isCategorizing(byId(data, id))) categorizing.delete(id);
+  if (data.items.some((i) => isFiling(i) || isSearching(i) || isCategorizing(i))) pollTimer = setTimeout(load, 6000);
 }
 
 // Applies a change locally right away, then to the latest data.json on GitHub (retrying if it changed underneath)
@@ -317,6 +318,7 @@ function commit(message, mutate) {
 // Starts the GitHub Action for one item: "file" tidies a new idea (who it's for, store, link), "search" finds product links.
 // Runs after the save reaches GitHub so the Action can see the item; if that fails, the spinner is cleared instead.
 function runAction(id, mode, saving) {
+  const giveUp = () => { if (mode === "categorize") { categorizing.delete(id); renderSoon(); } else commit("Stop waiting", undo); };
   const undo = (x) => {
     const it = byId(x, id);
     if (!it) return;
@@ -324,20 +326,23 @@ function runAction(id, mode, saving) {
     else if (it.link?.state === "searching") it.link.state = it.link.hits?.length ? "pending" : "notfound";
   };
   saving.then(async () => {
-    if (!cfg.token || isDirty()) { commit("Stop waiting", undo); return; }
+    if (!cfg.token || isDirty()) { giveUp(); return; }
     try {
       await gh("/actions/workflows/process.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { item_id: id, mode } }) });
       clearTimeout(pollTimer);
       pollTimer = setTimeout(load, 6000);
     } catch (e) {
-      commit("Stop waiting", undo);
-      toast(e.status === 403 ? "The token can't start searches. Give it Actions: Read and write." : `Couldn't start it (${e.message})`);
+      giveUp();
+      if (mode !== "categorize") toast(e.status === 403 ? "The token can't start searches. Give it Actions: Read and write." : `Couldn't start it (${e.message})`);
     }
   });
 }
 
 // Adds an idea right away; the Action fills in the details in the background
 // smart: send it to the Action to tidy up and find links (spoken ideas and shared pages). Typed ideas are kept as typed.
+// Gifts waiting on a background category pick (this device only), with when it started
+const categorizing = new Map();
+const isCategorizing = (i) => !i.cat && categorizing.has(i.id) && Date.now() - categorizing.get(i.id) < 3 * 60e3;
 function addIdea(text, { person = null, age = null, source = "typed", url = null, title = null, smart = false } = {}) {
   const id = newId();
   const item = {
@@ -346,7 +351,10 @@ function addIdea(text, { person = null, age = null, source = "typed", url = null
     link: url ? { state: "ok", url, store: host(url), hits: [], i: 0, rejected: [] } : noLink(),
   };
   const saving = commit("Add idea", (x) => { if (!byId(x, id)) x.items.push(structuredClone(item)); });
+  // When the name alone doesn't say what it is, Claude picks a category in the background (filing does this too)
+  if (!item.cat && cfg.token) categorizing.set(id, Date.now());
   if (smart && cfg.token) runAction(id, "file", saving);
+  else if (!item.cat && cfg.token) runAction(id, "categorize", saving);
   return id;
 }
 
@@ -423,7 +431,7 @@ function itemRow(i, showWho, sortable, cardFor) {
   const grip = sortable ? gripBtn(i) : "";
   return `<li class="item${sortable ? " sortable" : ""}${done && !age ? " done" : ""}" data-id="${i.id}">
     ${grip}${check}
-    <div class="what"><button class="name" data-edit="${i.id}" title="Edit">${esc(i.what)}</button>${i.santa ? `<span class="santa" role="img" aria-label="From Santa" title="From Santa">🎅</span>` : ""}${i.stocking ? `<span class="santa" role="img" aria-label="Stocking stuffer" title="Stocking stuffer">${STOCKING}</span>` : ""}${catTag(i.cat)}${bits.length ? `<small>${bits.join(" · ")}</small>` : ""}</div>
+    <div class="what"><button class="name" data-edit="${i.id}" title="Edit">${esc(i.what)}</button>${i.santa ? `<span class="santa" role="img" aria-label="From Santa" title="From Santa">🎅</span>` : ""}${i.stocking ? `<span class="santa" role="img" aria-label="Stocking stuffer" title="Stocking stuffer">${STOCKING}</span>` : ""}${isCategorizing(i) ? `<span class="cat pending" title="Picking a category">sorting…</span>` : catTag(i.cat)}${bits.length ? `<small>${bits.join(" · ")}</small>` : ""}</div>
     <span class="price num">${i.price != null && i.price !== "" ? money(i.price) : ""}</span>
     <div class="acts">${age ? `<button class="chip give" data-give="${i.id}" title="Add to someone's list">Give</button>` : ""}<button class="xbtn" data-edit="${i.id}" aria-label="Edit ${esc(i.what)}" title="Edit, add a link, or delete">${PENCIL}</button></div>
     ${age && giveOpen === i.id ? giveBox(i) : ""}${linkBox(i)}${receiptBox(i)}</li>`;
