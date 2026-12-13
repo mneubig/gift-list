@@ -193,3 +193,15 @@ code{font-family:var(--mono);font-size:.78rem;background:var(--bg);padding:1px 4
 .cardsort{display:flex;justify-content:flex-end;align-items:center;gap:6px;font-size:.75rem;color:var(--muted);margin:0 0 2px}
 .cardsort select{font-size:.75rem;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
 .cat.pending{--cc:var(--muted);font-weight:500;font-style:italic}
+/* Shared lists: idea picker and the summary on each list card */
+.listpick{display:grid;gap:4px;max-height:52vh;overflow:auto;padding:2px 2px 6px;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.pickgroup + .pickgroup{margin-top:8px}
+.pickgroup .who{margin:4px 0}
+.listpick .tick{align-items:flex-start;padding:3px 0}
+.listpick .tick input{margin-top:2px;flex:none}
+.panel .listsum{margin:0 0 6px;color:var(--ink)}
+/* Past gifts */
+.archivenote{border-color:var(--gold);background:var(--gold-soft)}
+.pastsearch{width:100%;margin:6px 0 4px}
+.item.past .name{font-weight:500}
+.pastlist{margin:4px 0 0;padding-left:18px;font-weight:400;color:var(--ink);font-size:.86rem}

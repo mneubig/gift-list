@@ -236,7 +236,7 @@ const setDirty = (on) => saved.set("gl_dirty", on ? "1" : "0");
 // Folds this device's copy into GitHub's: anything only here is added, and this device's version
 // wins for anything in both. Safe to run twice.
 function mergeInto(x, local) {
-  const defaults = { people: [], items: [], groups: DEFAULT_GROUPS, ages: DEFAULT_AGES, wish: [], categories: DEFAULT_CATS };
+  const defaults = { people: [], items: [], groups: DEFAULT_GROUPS, ages: DEFAULT_AGES, wish: [], categories: DEFAULT_CATS, shares: [], past: [] };
   if (local.wishShare && !x.wishShare) x.wishShare = structuredClone(local.wishShare);
   for (const key of Object.keys(defaults)) {
     if (!local[key]) continue;
@@ -247,6 +247,7 @@ function mergeInto(x, local) {
       else x[key][at] = structuredClone(e);
     }
   }
+  if (x.past?.length) { const gone = new Set(x.past.map((p) => p.id)); x.items = x.items.filter((i) => !gone.has(i.id)); }
 }
 
 async function load() {
@@ -264,6 +265,7 @@ async function load() {
       data = JSON.parse(fromB64(file.content));
       saved.set("gl_cache", JSON.stringify(data));
       setSync("Synced", "ok");
+      publishSharesSoon();
     }
   } catch (e) {
     setSync(e.status === 401 ? "Token rejected. Check Settings." : e.status === 404 ? "Repo not found. Check Settings." : "Offline. Showing last sync.", "err");
@@ -298,6 +300,7 @@ function commit(message, mutate) {
         setDirty(false);
         setSync("Synced", "ok");
         renderSoon();
+        publishSharesSoon();
         return;
       } catch (e) {
         if (e.status !== 409 && e.status !== 422) {
@@ -420,6 +423,8 @@ function itemRow(i, showWho, sortable, cardFor) {
   }
   if (i.link?.state === "ok" && i.link.url) bits.push(`<a href="${esc(i.link.url)}" target="_blank" rel="noopener">${esc(host(i.link.url))} ↗</a>`);
   if (i.status === "wrapped") bits.push("<span class='tag'>wrapped</span>");
+  const gave = pastMatch(i);
+  if (gave) bits.push(`<span class="tag" title="You gave ${esc(gave.what)} in ${gave.year}">Gave in ${gave.year}</span>`);
   if (i.note) bits.push(esc(i.note));
   if (isFiling(i)) bits.push(`<span class="filing"><span class="spinner sm"></span>Filling in details…</span>`);
   else if (!i.link || i.link.state === "none") bits.push(`<button class="linkbtn" data-find="${i.id}">Find a link</button>`);
@@ -523,7 +528,12 @@ function draw() {
       ? `<div class="panel"><h2>Start your list</h2><p>Add someone above, then tap <b>+ Add idea</b> on their card.</p></div>`
       : "";
     const none = filtering() ? `<p class="empty">No gifts in ${esc(catOf(catFilter).label)} yet.</p>` : groupFilter ? `<p class="empty">No one in this group yet.</p>` : "";
-    v.innerHTML = intro + add + filters + (data.items.length ? catBar() : "") + (sections || none);
+    const nBought = afterHoliday() ? archivable().length : 0;
+    const banner = nBought && Number(saved.get("gl_archsnooze") || 0) < Date.now()
+      ? `<div class="panel archivenote"><h3>The holidays are done</h3><p>Move the ${nBought} gift${nBought > 1 ? "s" : ""} you bought to Past gifts? They'll leave the cards, and you can still look them up so you don't give the same thing twice.</p>
+        <div class="row"><button class="btn" data-archive="1">Move them</button><button class="btn ghost" data-archsnooze="1">Not now</button></div></div>`
+      : "";
+    v.innerHTML = banner + intro + add + filters + (data.items.length ? catBar() : "") + (sections || none);
   } else if (view === "ages") {
     const cards = ages().map((a) => {
       const its = data.items.filter((i) => i.age === a.id && inCat(i));
@@ -561,7 +571,24 @@ function draw() {
     v.innerHTML = catBar() + `<div class="panel"><div class="phead"><h3>Still to buy</h3><span class="budget num">${todo.length} idea${todo.length === 1 ? "" : "s"}</span></div>
       <ul class="items">${todo.map((i) => itemRow(i, true)).join("") || "<li class='empty'>Everything is bought.</li>"}</ul></div>
       <div class="panel"><div class="phead"><h3>Already bought</h3><span class="budget num">${total} gift${total === 1 ? "" : "s"}</span><button class="btn ghost rcbtn" data-rccheck="1" title="Look in Gmail for what you paid for gifts without a price">Check receipts</button></div>
-      ${boughtBy.map(({ ids, its }) => `<h4 class="who">${dotsOf(ids)}${esc(namesOf(ids))}</h4><ul class="items">${its.map((i) => itemRow(i)).join("")}</ul>`).join("") || "<p class='empty'>Nothing bought yet. Tap the circle next to a gift to mark it bought.</p>"}</div>`;
+      ${boughtBy.map(({ ids, its }) => `<h4 class="who">${dotsOf(ids)}${esc(namesOf(ids))}</h4><ul class="items">${its.map((i) => itemRow(i)).join("")}</ul>`).join("") || "<p class='empty'>Nothing bought yet. Tap the circle next to a gift to mark it bought.</p>"}</div>` + pastPanel();
+  } else if (view === "lists") {
+    const cards = shares().map((s) => {
+      const c = shareContent(s);
+      const n = c.sections.reduce((a, g) => a + g.items.length, 0);
+      const link = s.gist ? WISH_URL + s.gist : "";
+      return `<article class="panel"><div class="phead"><h3>${esc(s.title)}</h3><span class="budget num">${n} idea${n === 1 ? "" : "s"}</span>
+        <button class="xbtn" data-listedit="${s.id}" aria-label="Edit ${esc(s.title)}" title="Choose ideas, rename or delete">${PENCIL}</button></div>
+        ${c.sections.map((g) => `<p class="listsum"><b>${esc(g.name)}:</b> ${g.items.map((i) => esc(i.what)).join(", ")}</p>`).join("") || "<p class='empty'>Nothing in it right now. Tap the pencil to pick ideas.</p>"}
+        ${link
+          ? `<div class="row"><input readonly id="listlink-${s.id}" value="${esc(link)}" aria-label="Link for ${esc(s.title)}"><button class="btn" data-listcopy="${s.id}">Copy link</button>${navigator.share ? `<button class="btn ghost" data-listshare="${s.id}">Share</button>` : ""}</div>
+            <p class="meta" style="margin-top:6px"><a href="${esc(link)}" target="_blank" rel="noopener">Preview what they'll see</a></p>`
+          : `<div class="row"><button class="btn" data-listlink="${s.id}">Get link</button></div>${listStatus[s.id] ? `<p class="meta" style="margin-top:6px">${esc(listStatus[s.id])}</p>` : ""}`}
+      </article>`;
+    }).join("");
+    v.innerHTML = `<p class="meta" style="margin:0 0 12px">Pick a few ideas to send someone, like grandparents. They see only what you pick, grouped by person. Anything you mark bought drops off their list.</p>
+      <div class="row" style="margin-bottom:12px"><button class="btn" data-listnew="1">New list</button></div>
+      ${cards ? `<div class="grid">${cards}</div>` : ""}`;
   } else if (view === "wish") {
     const list = ranked(data.wish || []);
     const share = data.wishShare || {};
@@ -633,6 +660,11 @@ function draw() {
         <div class="row"><button class="btn">Save</button>${gEmail ? `<span class="meta">Using ${esc(gEmail)} · <button type="button" class="linkbtn" data-rcforget="1">Use a different account</button></span>` : ""}</div>
       </form>
       <div class="panel settings">
+        <h2>Past gifts</h2>
+        <p>Move every gift you've bought to Past gifts for a fresh start. They leave the cards and totals, stay searchable on the Shopping list, and new ideas that match one get a "Gave in" tag.</p>
+        <div class="row"><button class="btn ghost" data-archive="1"${archivable().length ? "" : " disabled"}>Move ${archivable().length} bought gift${archivable().length === 1 ? "" : "s"} to Past gifts</button></div>
+      </div>
+      <div class="panel settings">
         <h2>Backup</h2>
         <p>Once you're connected, every change is saved to your private <b>${esc(cfg.repo)}</b> repo on GitHub. Every device you connect sees the same list, and app updates never touch it. GitHub keeps every past version${cfg.token ? ` in the <a href="https://github.com/${esc(cfg.owner)}/${esc(cfg.repo)}/commits/main/data.json" target="_blank" rel="noopener">history</a>` : ""}.</p>
         <div class="row"><button class="btn ghost" data-export="1">Download a copy</button><label class="btn ghost">Restore from a copy<input type="file" id="importFile" accept="application/json,.json" hidden></label></div>
@@ -645,7 +677,7 @@ function draw() {
 
 // ---------- events ----------
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-view],[data-buy],[data-find],[data-file],[data-drop],[data-use],[data-more],[data-paste],[data-pastesave],[data-edit],[data-unperson],[data-give],[data-givesave],[data-unage],[data-group],[data-gcolor],[data-ungroup],[data-addfor],[data-export],[data-editperson],[data-wishedit],[data-wishmake],[data-wishcopy],[data-wishshare],[data-wishstop],[data-nolink],[data-rccheck],[data-rcuse],[data-rcnext],[data-rcclose],[data-rcforget],[data-uncat],[data-catclear]");
+  const t = e.target.closest("[data-view],[data-buy],[data-find],[data-file],[data-drop],[data-use],[data-more],[data-paste],[data-pastesave],[data-edit],[data-unperson],[data-give],[data-givesave],[data-unage],[data-group],[data-gcolor],[data-ungroup],[data-addfor],[data-export],[data-editperson],[data-wishedit],[data-wishmake],[data-wishcopy],[data-wishshare],[data-wishstop],[data-nolink],[data-rccheck],[data-rcuse],[data-rcnext],[data-rcclose],[data-rcforget],[data-uncat],[data-catclear],[data-listnew],[data-listedit],[data-listlink],[data-listcopy],[data-listshare],[data-archive],[data-archsnooze],[data-unarchive]");
   if (!t) return;
   const d = t.dataset;
   if (d.view) { view = d.view; render(); }
@@ -740,6 +772,30 @@ document.addEventListener("click", (e) => {
   else if (d.wishedit) openWish(d.wishedit);
   else if (d.rccheck) checkReceipts();
   else if (d.catclear) { catFilter = ""; saved.set("gl_cat", ""); render(); }
+  else if (d.listnew) openList(null);
+  else if (d.listedit) openList(d.listedit);
+  else if (d.listlink) makeListLink(d.listlink);
+  else if (d.listcopy) {
+    const el = $("listlink-" + d.listcopy);
+    (navigator.clipboard ? navigator.clipboard.writeText(el.value) : Promise.reject())
+      .then(() => toast("Link copied"))
+      .catch(() => { el.select(); toast("Press Ctrl+C to copy"); });
+  } else if (d.listshare) {
+    const s = shareFor(d.listshare);
+    navigator.share({ title: s.title, url: WISH_URL + s.gist }).catch(() => {});
+  } else if (d.archive) archiveBought();
+  else if (d.archsnooze) { saved.set("gl_archsnooze", String(Date.now() + 7 * 864e5)); render(); }
+  else if (d.unarchive) {
+    commit("Move back from Past gifts", (x) => {
+      const at = (x.past || []).findIndex((p) => p.id === d.unarchive);
+      if (at < 0) return;
+      const [it] = x.past.splice(at, 1);
+      delete it.year;
+      delete it.who;
+      x.items.push(it);
+    });
+    toast("Moved back to this year's list");
+  }
   else if (d.uncat) {
     const gone = [d.uncat, ...categories().filter((c) => c.parent === d.uncat).map((c) => c.id)];
     const n = data.items.filter((i) => gone.includes(i.cat)).length;
@@ -1156,6 +1212,9 @@ function openPerson(id) {
   $("personName").value = p.name;
   $("personGroup").innerHTML = groupOptions(groupOf(p)?.id);
   $("personNotes").value = p.notes || "";
+  const past = (data.past || []).filter((i) => forPeople(i).includes(id)).sort((a, b) => b.year - a.year);
+  $("personPastField").hidden = !past.length;
+  $("personPast").innerHTML = past.map((i) => `<li>${esc(i.what)} <span class="meta">${i.year}${i.price != null && i.price !== "" ? " · " + money(i.price) : ""}</span></li>`).join("");
   $("personScrim").hidden = false;
 }
 const closePerson = () => { $("personScrim").hidden = true; editingPerson = null; };
@@ -1229,7 +1288,191 @@ document.addEventListener("keydown", (e) => {
   if (!$("editScrim").hidden) closeEdit();
   if (!$("personScrim").hidden) closePerson();
   if (!$("wishScrim").hidden) closeWish();
+  if (!$("listScrim").hidden) closeList();
 });
+
+// ---------- shared lists ----------
+// Custom lists of chosen ideas, each shared through its own secret gist and shown by wish.html.
+// Only ideas still not bought are shown, so a gift you buy drops off everyone's copy.
+const shares = () => data.shares || [];
+const shareFor = (id) => shares().find((s) => s.id === id);
+const shareable = (i) => Boolean(i) && i.status === "idea" && forPeople(i).length > 0;
+const listStatus = {}; // list id -> problem making its link (this device)
+// What the shared page shows: a section per person (a joint gift under both names), then your own wishes
+function shareContent(s) {
+  const groups = new Map();
+  for (const id of s.items || []) {
+    const it = byId(data, id);
+    if (shareable(it)) {
+      const ids = forPeople(it);
+      const key = ids.join("+");
+      if (!groups.has(key)) groups.set(key, { name: namesOf(ids), order: Math.min(...ids.map((p) => data.people.findIndex((x) => x.id === p))), pid: ids[0], its: [] });
+      groups.get(key).its.push(it);
+      continue;
+    }
+    const w = data.wish?.find((y) => y.id === id);
+    if (w) {
+      if (!groups.has("me")) groups.set("me", { name: data.myName || "Me", order: Infinity, wish: true, its: [] });
+      groups.get("me").its.push(w);
+    }
+  }
+  const out = (it, wish) => ({ what: it.what, url: (wish ? it.url : it.link?.state === "ok" ? it.link.url : null) || null, price: it.price ?? null, note: s.notes ? it.note || "" : "" });
+  return {
+    title: s.title || "Gift ideas",
+    sections: [...groups.values()].sort((a, b) => a.order - b.order)
+      .map((g) => ({ name: g.name, items: (g.wish ? ranked(g.its) : rankedFor(g.its, g.pid)).map((it) => out(it, g.wish)) })),
+  };
+}
+const gistBody = (s) => JSON.stringify({ ...shareContent(s), updated: new Date().toISOString() }, null, 2);
+
+async function makeListLink(id) {
+  if (!cfg.token) { toast("Connect GitHub in Settings to get a link"); return; }
+  const s = shareFor(id);
+  if (!s) return;
+  delete listStatus[id];
+  try {
+    const g = await api("/gists", { method: "POST", body: JSON.stringify({ description: "Gift ideas", public: false, files: { "wishlist.json": { content: gistBody(s) } } }) });
+    published[g.id] = JSON.stringify(shareContent(s));
+    commit("Get a link for a shared list", (x) => { const y = x.shares?.find((z) => z.id === id); if (y) y.gist = g.id; });
+    toast("Link ready. Copy it to send.");
+  } catch (e) {
+    listStatus[id] = e.status === 401 || e.status === 403 || e.status === 404 ? GIST_HELP : "Couldn't reach GitHub. Tap Get link to try again.";
+    renderSoon();
+  }
+}
+
+async function deleteList(id) {
+  const s = shareFor(id);
+  if (!s || !confirm(`Delete "${s.title}"?${s.gist ? " Its link will stop working." : ""}`)) return;
+  if (s.gist) {
+    try { await api(`/gists/${s.gist}`, { method: "DELETE" }); } catch (e) {
+      if (e.status !== 404) { toast(e.status === 403 ? GIST_HELP : "Couldn't reach GitHub. Try again in a moment."); return; }
+    }
+  }
+  commit("Delete shared list", (x) => { x.shares = (x.shares || []).filter((y) => y.id !== id); });
+  toast("List deleted");
+}
+
+// Keeps every shared page in step with the list: runs after saves and syncs, and only sends what changed
+const published = {}; // gist id -> what this device last sent there
+let sharePubTimer = null;
+function publishSharesSoon() {
+  if (!cfg.token || !shares().some((s) => s.gist)) return;
+  clearTimeout(sharePubTimer);
+  sharePubTimer = setTimeout(async () => {
+    await saveQueue;
+    for (const s of shares()) {
+      if (!s.gist) continue;
+      const now = JSON.stringify(shareContent(s));
+      if (published[s.gist] === now) continue;
+      try {
+        await api(`/gists/${s.gist}`, { method: "PATCH", body: JSON.stringify({ files: { "wishlist.json": { content: gistBody(s) } } }) });
+        published[s.gist] = now;
+      } catch {
+        toast(`"${s.title}" didn't update. It'll try again after your next change.`);
+      }
+    }
+  }, 1500);
+}
+
+// The list editor: pick ideas by person, plus your own wishes
+let editingList = null;
+function openList(id) {
+  const s = id ? shareFor(id) : null;
+  editingList = s ? s.id : newId();
+  $("listTitleH").textContent = s ? "Edit shared list" : "New shared list";
+  $("listName").value = s?.title || "";
+  $("listNotes").checked = Boolean(s?.notes);
+  $("listMe").value = data.myName || "";
+  $("listDelete").hidden = !s;
+  const chosen = new Set(s?.items || []);
+  const box = (it, extra = "") => `<label class="tick sm"><input type="checkbox" value="${it.id}"${chosen.has(it.id) ? " checked" : ""}> <span>${esc(it.what)}${extra}</span>${catTag(it.cat)}</label>`;
+  // A joint gift is listed once, under the first person it's for
+  const people = data.people.map((p) => {
+    const its = rankedFor(data.items.filter((i) => shareable(i) && forPeople(i)[0] === p.id), p.id);
+    if (!its.length) return "";
+    return `<div class="pickgroup"><h4 class="who"><span class="dot" style="--c:${colorOf(p)}"></span>${esc(p.name)}</h4>${its.map((i) => {
+      const others = forPeople(i).slice(1);
+      return box(i, others.length ? ` <span class="meta">with ${esc(namesOf(others))}</span>` : "");
+    }).join("")}</div>`;
+  }).join("");
+  const wish = ranked(data.wish || []);
+  $("listMeField").hidden = !wish.length;
+  $("listPick").innerHTML = (people + (wish.length ? `<div class="pickgroup"><h4 class="who">My wish list</h4>${wish.map((w) => box(w)).join("")}</div>` : "")) || `<p class="empty">No ideas to share yet.</p>`;
+  $("listScrim").hidden = false;
+  $("listName").focus();
+}
+const closeList = () => { $("listScrim").hidden = true; editingList = null; };
+$("listCancel").onclick = closeList;
+$("listScrim").addEventListener("click", (e) => { if (e.target.id === "listScrim") closeList(); });
+$("listDelete").onclick = () => { const id = editingList; closeList(); deleteList(id); };
+$("listForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const id = editingList;
+  const isNew = !shareFor(id);
+  const s = { id, title: $("listName").value.trim() || "Gift ideas", notes: $("listNotes").checked, items: [...$("listPick").querySelectorAll("input:checked")].map((c) => c.value) };
+  const me = $("listMe").value.trim();
+  closeList();
+  view = "lists";
+  if (me !== (data.myName || "")) commit("Set my name", (x) => { if (me) x.myName = me; else delete x.myName; });
+  commit(isNew ? "New shared list" : "Edit shared list", (x) => {
+    x.shares ||= [];
+    const y = x.shares.find((z) => z.id === id);
+    if (y) Object.assign(y, structuredClone(s)); else x.shares.push(structuredClone(s));
+  });
+  if (!shareFor(id)?.gist) makeListLink(id);
+});
+
+// ---------- past gifts ----------
+// After the holidays, bought gifts move from `items` to `past` (with the year and who they were for),
+// so they leave the cards and totals but stay searchable, and new ideas can be checked against them.
+const holidayYear = () => { const d = new Date(); return d.getMonth() < 6 ? d.getFullYear() - 1 : d.getFullYear(); };
+const afterHoliday = () => { const d = new Date(); return (d.getMonth() === 11 && d.getDate() >= 26) || d.getMonth() <= 1; };
+const archivable = () => data.items.filter((i) => !isAgeIdea(i) && !isInbox(i) && i.status !== "idea");
+let pastQuery = "";
+function archiveBought() {
+  const list = archivable();
+  if (!list.length) { toast("No bought gifts to move"); return; }
+  if (!confirm(`Move ${list.length} bought gift${list.length > 1 ? "s" : ""} to Past gifts? They'll leave the cards and totals, and you can still look them up on the Shopping list.`)) return;
+  const year = holidayYear();
+  const who = Object.fromEntries(list.map((i) => [i.id, namesOf(forPeople(i))]));
+  commit("Move bought gifts to Past gifts", (x) => {
+    x.past ||= [];
+    const keep = [];
+    for (const i of x.items) {
+      if (who[i.id] !== undefined && i.status !== "idea") x.past.push({ ...i, year, who: who[i.id], rank: undefined, ranks: undefined });
+      else keep.push(i);
+    }
+    x.items = keep;
+  });
+  toast(`Moved ${list.length} to Past gifts`);
+}
+// Two names count as the same gift when most of the shorter one's words are in the other
+function pastMatch(i) {
+  if (!data.past?.length || i.status !== "idea") return null;
+  const ids = forPeople(i);
+  const mine = keywords(i.what);
+  if (!ids.length || !mine.length) return null;
+  return data.past.find((p) => {
+    if (!forPeople(p).some((x) => ids.includes(x))) return false;
+    const theirs = keywords(p.what);
+    const shared = mine.filter((w) => theirs.includes(w)).length;
+    return shared > 0 && shared / Math.min(mine.length, theirs.length) >= 0.6;
+  }) || null;
+}
+const pastRow = (i) => `<li class="item past"><span></span><div class="what"><span class="name">${esc(i.what)}</span>${catTag(i.cat)}${i.who ? `<small>${esc(i.who)}</small>` : ""}</div>
+  <span class="price num">${i.price != null && i.price !== "" ? money(i.price) : ""}</span>
+  <div class="acts"><button class="linkbtn" data-unarchive="${i.id}" title="Put it back on this year's list">Move back</button></div></li>`;
+function pastPanel() {
+  const past = data.past || [];
+  if (!past.length) return "";
+  const q = pastQuery.trim().toLowerCase();
+  const shown = past.filter((i) => !q || `${i.what} ${i.who || ""} ${catOf(i.cat)?.label || ""}`.toLowerCase().includes(q));
+  const years = [...new Set(shown.map((i) => i.year))].sort((a, b) => b - a);
+  return `<div class="panel"><div class="phead"><h3>Past gifts</h3><span class="budget num">${past.length} gift${past.length === 1 ? "" : "s"}</span></div>
+    <input id="pastSearch" class="pastsearch" placeholder="Search by gift or person" value="${esc(pastQuery)}" aria-label="Search past gifts">
+    ${years.map((y) => `<h4 class="who">${y}</h4><ul class="items">${shown.filter((i) => i.year === y).map(pastRow).join("")}</ul>`).join("") || "<p class='empty'>No past gifts match.</p>"}</div>`;
+}
 
 // ---------- wish list ----------
 // Your own list, shared through a secret GitHub gist that the separate wish.html page reads.
@@ -1533,3 +1776,7 @@ if (isShare) {
 } else if (voiceShortcut) {
   openCapture(true);
 }
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "pastSearch") { pastQuery = e.target.value; render(); }
+});

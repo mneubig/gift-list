@@ -24,6 +24,8 @@
   .wl .r{text-align:right;display:grid;gap:6px;justify-items:end}
   .wl .p{font-variant-numeric:tabular-nums;color:var(--muted);font-size:.9rem}
   .wl a.btn{text-decoration:none;white-space:nowrap}
+  .sec{font-size:1.15rem;margin:18px 0 2px}
+  .sec:first-child{margin-top:0}
 </style>
 </head>
 <body>
@@ -46,7 +48,7 @@ async function show() {
   let list;
   try {
     const res = await fetch(`https://api.github.com/gists/${id}`, { headers: { Accept: "application/vnd.github+json" } });
-    if (res.status === 404) return fail("This wish list isn't shared anymore.");
+    if (res.status === 404) return fail("This list isn't shared anymore.");
     if (!res.ok) throw new Error();
     const file = (await res.json()).files["wishlist.json"];
     list = JSON.parse(file.truncated ? await (await fetch(file.raw_url)).text() : file.content);
@@ -55,14 +57,15 @@ async function show() {
   }
   document.title = $("title").textContent = list.title || "Wish list";
   if (list.updated) $("sub").textContent = "Updated " + new Date(list.updated).toLocaleDateString(undefined, { month: "long", day: "numeric" });
-  const items = list.items || [];
-  if (!items.length) return fail("Nothing on the list yet. Check back soon.");
-  $("list").innerHTML = `<ol class="wl">${items.map((w, n) => {
+  // A custom list comes in sections (one per person); a wish list is a single list
+  const sections = (list.sections || [{ name: "", items: list.items || [] }]).filter((s) => (s.items || []).length);
+  if (!sections.length) return fail("Nothing on the list yet. Check back soon.");
+  $("list").innerHTML = sections.map((s) => `${s.name ? `<h2 class="sec">${esc(s.name)}</h2>` : ""}<ol class="wl">${s.items.map((w, n) => {
     const url = safeUrl(w.url);
     return `<li><span class="n">${n + 1}</span>
       <div><div class="w">${esc(w.what)}</div>${w.note ? `<div class="d">${esc(w.note)}</div>` : ""}</div>
       <div class="r">${w.price != null && w.price !== "" ? `<span class="p">${money(w.price)}</span>` : ""}${url ? `<a class="btn ghost" href="${esc(url)}" target="_blank" rel="noopener">View at ${esc(host(url))}</a>` : ""}</div></li>`;
-  }).join("")}</ol>`;
+  }).join("")}</ol>`).join("");
 }
 show();
 </script>

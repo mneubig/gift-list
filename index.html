@@ -32,6 +32,7 @@
     <button class="tab" role="tab" data-view="inbox">Inbox <span class="count" id="inboxCount" hidden></span></button>
     <button class="tab" role="tab" data-view="shop">Shopping list</button>
     <button class="tab" role="tab" data-view="wish">My wish list</button>
+    <button class="tab" role="tab" data-view="lists">Shared lists</button>
     <button class="tab" role="tab" data-view="settings">Settings</button>
   </nav>
 
@@ -103,6 +104,7 @@
     <label class="field">Group<select id="personGroup"></select></label>
     <label class="field">Private notes<textarea id="personNotes" placeholder="Sizes, favorite colors, things they already have…"></textarea></label>
     <p class="meta" style="margin:-6px 0 0">Notes only show here, never on their card.</p>
+    <div class="field" id="personPastField" hidden>Past gifts<ul class="pastlist" id="personPast"></ul></div>
     <div class="actions">
       <button type="button" class="btn danger" id="personDelete">Remove</button>
       <span class="grow"></span>
@@ -124,6 +126,23 @@
       <button type="button" class="btn danger" id="wishDelete">Delete</button>
       <span class="grow"></span>
       <button type="button" class="btn ghost" id="wishCancel">Cancel</button>
+      <button type="submit" class="btn">Save</button>
+    </div>
+  </form>
+</div>
+
+<div class="scrim side" id="listScrim" hidden>
+  <form class="sheet side" id="listForm" role="dialog" aria-labelledby="listTitleH">
+    <h2 id="listTitleH">New shared list</h2>
+    <label class="field">List name<input id="listName" placeholder="Ideas for Mom and Dad"></label>
+    <label class="tick"><input type="checkbox" id="listNotes"> Include my notes on each idea</label>
+    <label class="field" id="listMeField">Your name, for ideas from your wish list<input id="listMe" placeholder="Me"></label>
+    <div class="field">Ideas to include<div class="listpick" id="listPick"></div></div>
+    <p class="meta" style="margin:-6px 0 0">Only ideas you haven't bought can be shared. If you mark one bought later, it drops off the shared list on its own.</p>
+    <div class="actions">
+      <button type="button" class="btn danger" id="listDelete">Delete list</button>
+      <span class="grow"></span>
+      <button type="button" class="btn ghost" id="listCancel">Cancel</button>
       <button type="submit" class="btn">Save</button>
     </div>
   </form>
